@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Scale & Mode Visualizer</title>
+<style>
+  body {margin:0;font-family:sans-serif;background:#0f1720;color:#e7edf4;}
+  .app {max-width:1200px;margin:24px auto;padding:16px}
+  h1 {margin:0 0 14px;color:#ffd166;font-size:22px;}
+  .controls {display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+  select, input[type=range] {
+    padding:6px 10px;
+    background:#13263d;
+    color:#e7edf4;
+    border-radius:6px;
+    border:1px solid #274a73;
+    font-size:14px;
+  }
+  .panel {background:#111c2a;border-radius:10px;padding:12px;overflow:auto;max-height:80vh;}
+  .mode {background:#0b1522;border-radius:8px;padding:8px;margin:10px 0;position:relative;}
+  .mode-title {font-weight:600;margin-bottom:6px;color:#ffd166;display:flex;align-items:center;justify-content:space-between;}
+  .boxes {display:grid;grid-template-columns:repeat(13,1fr);gap:4px;}
+  .box {height:40px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:700;}
+  .noteRow {display:grid;grid-template-columns:repeat(13,1fr);gap:4px;margin-top:4px;font-size:12px;color:#cfe1ff;}
+  .noteCell {height:18px;display:flex;align-items:center;justify-content:center;border:1px dashed #1e3351;border-radius:4px;}
+  .emptyBox {background-color:rgba(26,47,77,0.5) !important;color:#555 !important;border:1px dashed #355c8c;}
+  .sound-btn {cursor:pointer;font-size:14px;background:none;border:none;color:#ffd166;}
+  .vol {display:flex;align-items:center;gap:8px;margin-left:auto;}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Scale & Mode Visualizer</h1>
+  <div class="controls">
+    <label for="category">Category</label>
+    <select id="category">
+      <option value="modesMajor" selected>Modes from a Major Scale</option>
+      <option value="relativeModes">Relative Modes (new)</option>
+      <option value="major">Major Diatonic Modes</option>
+      <option value="harmonic">Harmonic Minor Modes</option>
+      <option value="pentatonic">Pentatonics</option>
+      <option value="other">Other Scales</option>
+    </select>
+    <label for="root">Root</label>
+    <select id="root"></select>
+    <div class="vol">
+      <label for="volume">Volume</label>
+      <input id="volume" type="range" min="0" max="100" value="25" />
+    </div>
+  </div>
+  <div id="container" class="panel"></div>
+</div>
+
+<script>
+const COLORS = ["#FF0000","#FF7F00","#E6E680","#00AA00","#0000FF","#4B0082","#8F00FF"];
+const CHROMA = ["C","C#/Db","D","D#/Eb","E","F","F#/Gb","G","G#/Ab","A","A#/Bb","B"];
+
+const MODE_DEFS = {
+  ionian:     {steps:[0,2,4,5,7,9,11], degrees:["1","2","3","4","5","6","7"]},
+  dorian:     {steps:[0,2,3,5,7,9,10], degrees:["1","2","b3","4","5","6","b7"]},
+  phrygian:   {steps:[0,1,3,5,7,8,10], degrees:["1","b2","b3","4","5","b6","b7"]},
+  lydian:     {steps:[0,2,4,6,7,9,11], degrees:["1","2","3","#4","5","6","7"]},
+  mixolydian: {steps:[0,2,4,5,7,9,10], degrees:["1","2","3","4","5","6","b7"]},
+  aeolian:    {steps:[0,2,3,5,7,8,10], degrees:["1","2","b3","4","5","b6","b7"]},
+  locrian:    {steps:[0,1,3,5,6,8,10], degrees:["1","b2","b3","4","b5","b6","b7"]},
+
+  melodicMinor: {steps:[0,2,3,5,7,9,11], degrees:["1","2","b3","4","5","6","7"]},
+  harmonicMinor:{steps:[0,2,3,5,7,8,11], degrees:["1","2","b3","4","5","b6","7"]},
+
+  pmaj: {steps:[0,2,4,7,9], degrees:["1","2","3","5","6"]},
+  pmin: {steps:[0,3,5,7,10], degrees:["1","b3","4","5","b7"]},
+
+  whole: {steps:[0,2,4,6,8,10], degrees:["1","2","3","#4","#5","b7"]},
+  dim:   {steps:[0,2,3,5,6,8,9,11], degrees:["1","2","b3","4","b5","#5","6","7"]}
+};
+
+// Category listings (tabs)
+const CATEGORIES = {
+  modesMajor: [
+    {name:"Ionian",     key:"ionian"},
+    {name:"Dorian",     key:"dorian"},
+    {name:"Phrygian",   key:"phrygian"},
+    {name:"Lydian",     key:"lydian"},
+    {name:"Mixolydian", key:"mixolydian"},
+    {name:"Aeolian",    key:"aeolian"},
+    {name:"Locrian",    key:"locrian"}
+  ],
+  // NEW dynamic category that shows the seven relative modes for the chosen major key
+  relativeModes: "__DYNAMIC__",
+  major: [
+    {name:"Ionian",       key:"ionian"},
+    {name:"Lydian",       key:"lydian"},
+    {name:"Mixolydian",   key:"mixolydian"},
+    {name:"Melodic Minor",key:"melodicMinor"},
+    {name:"Dorian",       key:"dorian"},
+    {name:"Phrygian",     key:"phrygian"},
+    {name:"Aeolian",      key:"aeolian"}
+  ],
+  harmonic: [
+    {name:"Harmonic Minor", key:"harmonicMinor"}
+  ],
+  pentatonic: [
+    {name:"Pentatonic Major", key:"pmaj"},
+    {name:"Pentatonic Minor", key:"pmin"}
+  ],
+  other: [
+    {name:"Whole Tone",   key:"whole"},
+    {name:"Diminished",   key:"dim"},
+    {name:"Locrian",      key:"locrian"}
+  ]
+};
+
+const REL_MODE_KEYS = ["ionian","dorian","phrygian","lydian","mixolydian","aeolian","locrian"];
+const REL_MODE_NAMES = ["Ionian","Dorian","Phrygian","Lydian","Mixolydian","Aeolian","Locrian"];
+const MAJOR_DEGREE_OFFSETS = MODE_DEFS.ionian.steps; // [0,2,4,5,7,9,11]
+
+function degreeColor(deg){
+  if(["3","b3"].includes(deg)) return "#E6E680";
+  if(deg==="1") return COLORS[0];
+  if(deg==="2"||deg==="9") return COLORS[1];
+  if(deg==="4"||deg==="#4"||deg==="11") return COLORS[3];
+  if(deg==="5"||deg==="#5"||deg==="b5") return COLORS[4];
+  if(deg==="6"||deg==="13"||deg==="b6") return COLORS[5];
+  if(deg==="7"||deg==="b7") return COLORS[6];
+  if(deg==="b2"||deg==="b9"||deg==="#9") return "#AA4400";
+  return "#E6E680";
+}
+
+function degreeTextColor(deg){
+  if(["3","b3","b9","#9","11","13"].includes(deg)) return "#000";
+  return "#fff";
+}
+
+const catSel = document.getElementById('category');
+const rootSel = document.getElementById('root');
+const volEl  = document.getElementById('volume');
+const container = document.getElementById('container');
+
+CHROMA.forEach((n,i)=>{ const o=document.createElement('option'); o.value=i; o.textContent=n; rootSel.appendChild(o); });
+rootSel.value=0;
+
+function rotatedChroma13(rootPc){
+  const arr=[]; for(let i=0;i<=12;i++){ arr.push(CHROMA[(rootPc + (i%12))%12]); } return arr;
+}
+
+function buildRelativeModesItems(rootPc){
+  // For a chosen major key rootPc, compute the seven degree tonics and pair with mode names.
+  // Titles should be e.g. C Ionian, D Dorian, E Phrygian, ...
+  const items = [];
+  for(let i=0;i<7;i++){
+    const tonicPc = (rootPc + MAJOR_DEGREE_OFFSETS[i]) % 12;
+    const modeKey = REL_MODE_KEYS[i];
+    const modeName = REL_MODE_NAMES[i];
+    items.push({
+      name: `${CHROMA[tonicPc]} ${modeName}`,
+      key: modeKey,
+      tonicPc
+    });
+  }
+  return items;
+}
+
+function render(){
+  const rootPc=parseInt(rootSel.value,10);
+  const catKey = catSel.value;
+
+  // Resolve items (handle dynamic Relative Modes)
+  let items;
+  if(catKey === 'relativeModes'){
+    items = buildRelativeModesItems(rootPc);
+  } else {
+    items = CATEGORIES[catKey];
+  }
+
+  container.innerHTML='';
+
+  items.forEach(({name, key, tonicPc})=>{
+    const def = MODE_DEFS[key];
+    const steps = def.steps;
+    const degrees = def.degrees;
+
+    // Use the card's own tonic if provided (Relative Modes), else the global root
+    const localRootPc = (typeof tonicPc === 'number') ? tonicPc : rootPc;
+    const noteLabels=rotatedChroma13(localRootPc);
+
+    const card=document.createElement('div'); card.className='mode';
+
+    const title=document.createElement('div'); title.className='mode-title';
+    const titleText=document.createElement('span'); titleText.textContent=name;
+    const btn=document.createElement('button'); btn.className='sound-btn'; btn.innerHTML='&#128266;';
+    btn.onclick=()=>playScale(steps, localRootPc);
+    title.appendChild(titleText); title.appendChild(btn);
+    card.appendChild(title);
+
+    const boxes=document.createElement('div'); boxes.className='boxes';
+    for(let s=0;s<=12;s++){
+      const box=document.createElement('div'); box.className='box emptyBox';
+      if(s===12){
+        box.textContent="8";
+        box.style.background = degreeColor("1");
+        box.style.color = degreeTextColor("1");
+        box.classList.remove('emptyBox');
+      } else {
+        let idx=-1;
+        for(let i=0;i<steps.length;i++){ if(steps[i]%12===s){ idx=i; break; } }
+        if(idx!==-1){
+          const deg=degrees[idx];
+          box.textContent=deg;
+          box.style.background=degreeColor(deg);
+          box.style.color=degreeTextColor(deg);
+          box.classList.remove('emptyBox');
+        } else {
+          box.textContent="";
+        }
+      }
+      boxes.appendChild(box);
+    }
+    card.appendChild(boxes);
+
+    const noteRow=document.createElement('div'); noteRow.className='noteRow';
+    for(let i=0;i<=12;i++){
+      const c=document.createElement('div'); c.className='noteCell'; c.textContent=noteLabels[i]; noteRow.appendChild(c);
+    }
+    card.appendChild(noteRow);
+
+    container.appendChild(card);
+  });
+}
+
+rootSel.addEventListener('change', render);
+catSel.addEventListener('change', render);
+render();
+
+/* ---------- Audio: sample (with fallback) ---------- */
+let audioCtx=null, masterGain=null, sampleBuffer=null;
+const SAMPLE_URL="https://upload.wikimedia.org/wikipedia/commons/3/3f/Violin_Note_G4.wav";
+const PC_TO_MIDI_4=[60,61,62,63,64,65,66,67,68,69,70,71]; // C4..B4
+
+async function ensureAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = parseInt(volEl.value,10) / 100; // default 0.25
+    masterGain.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === "suspended") { try { await audioCtx.resume(); } catch(_){} }
+
+  if (sampleBuffer === null) {
+    try {
+      const resp = await fetch(SAMPLE_URL, {mode:"cors"});
+      const buf = await resp.arrayBuffer();
+      sampleBuffer = await audioCtx.decodeAudioData(buf);
+    } catch (e) {
+      sampleBuffer = undefined; // mark as unavailable; use synth
+    }
+  }
+  return { hasSample: !!sampleBuffer };
+}
+
+volEl.addEventListener('input', ()=>{
+  if (masterGain) masterGain.gain.value = parseInt(volEl.value,10) / 100;
+});
+
+function midiFor(rootPc, step){ return PC_TO_MIDI_4[rootPc] + step; }
+
+function scheduleSampleNote(t, dur, midi){
+  const src = audioCtx.createBufferSource();
+  src.buffer = sampleBuffer;
+  src.playbackRate.value = Math.pow(2, (midi - 67)/12); // G4 sample (MIDI 67)
+  const env = audioCtx.createGain();
+  env.gain.value = 0.0001;
+  src.connect(env).connect(masterGain);
+  const a=0.015, r=0.10;
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(Math.max(0.0001, masterGain.gain.value), t+a);
+  env.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), t+Math.max(0, dur-r));
+  env.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  src.start(t); src.stop(t+dur);
+}
+
+function scheduleSynthNote(t, dur, midi){
+  const osc=audioCtx.createOscillator();
+  const filt=audioCtx.createBiquadFilter();
+  const env=audioCtx.createGain();
+  osc.type="sawtooth";
+  osc.frequency.value = 440 * Math.pow(2, (midi-69)/12);
+  filt.type="lowpass"; filt.frequency.value=2200; filt.Q.value=0.8;
+  env.gain.value=0.0001;
+  osc.connect(filt).connect(env).connect(masterGain);
+  const a=0.01, r=0.08;
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(Math.max(0.0001, masterGain.gain.value*0.85), t+a);
+  env.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value*0.85), t+Math.max(0, dur-r));
+  env.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  osc.start(t); osc.stop(t+dur);
+}
+
+async function playScale(steps, rootPc){
+  const { hasSample } = await ensureAudio();
+  const seq = [...steps, 12]; // add octave
+  const now = audioCtx.currentTime;
+  const noteDur = 0.35, gap = 0.05;
+
+  seq.forEach((step, i) => {
+    const midi = midiFor(rootPc, step);
+    const t = now + i * (noteDur + gap);
+    if (hasSample) scheduleSampleNote(t, noteDur, midi);
+    else scheduleSynthNote(t, noteDur, midi);
+  });
+}
+</script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Scale & Mode Visualizer</title>
+<style>
+  body {margin:0;font-family:sans-serif;background:#0f1720;color:#e7edf4;}
+  .app {max-width:1200px;margin:24px auto;padding:16px}
+  h1 {margin:0 0 14px;color:#ffd166;font-size:22px;}
+  .controls {display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+  select, input[type=range] {
+    padding:6px 10px;
+    background:#13263d;
+    color:#e7edf4;
+    border-radius:6px;
+    border:1px solid #274a73;
+    font-size:14px;
+  }
+  .panel {background:#111c2a;border-radius:10px;padding:12px;overflow:auto;max-height:80vh;}
+  .mode {background:#0b1522;border-radius:8px;padding:8px;margin:10px 0;position:relative;}
+  .mode-title {font-weight:600;margin-bottom:6px;color:#ffd166;display:flex;align-items:center;justify-content:space-between;}
+  .boxes {display:grid;grid-template-columns:repeat(13,1fr);gap:4px;}
+  .box {height:40px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:700;}
+  .noteRow {display:grid;grid-template-columns:repeat(13,1fr);gap:4px;margin-top:4px;font-size:12px;color:#cfe1ff;}
+  .noteCell {height:18px;display:flex;align-items:center;justify-content:center;border:1px dashed #1e3351;border-radius:4px;}
+  .emptyBox {background-color:rgba(26,47,77,0.5) !important;color:#555 !important;border:1px dashed #355c8c;}
+  .sound-btn {cursor:pointer;font-size:14px;background:none;border:none;color:#ffd166;}
+  .vol {display:flex;align-items:center;gap:8px;margin-left:auto;}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Scale & Mode Visualizer</h1>
+  <div class="controls">
+    <label for="category">Category</label>
+    <select id="category">
+      <option value="modesMajor" selected>Modes from a Major Scale</option>
+      <option value="relativeModes">Relative Modes (new)</option>
+      <option value="major">Major Diatonic Modes</option>
+      <option value="harmonic">Harmonic Minor Modes</option>
+      <option value="pentatonic">Pentatonics</option>
+      <option value="other">Other Scales</option>
+    </select>
+    <label for="root">Root</label>
+    <select id="root"></select>
+    <div class="vol">
+      <label for="volume">Volume</label>
+      <input id="volume" type="range" min="0" max="100" value="25" />
+    </div>
+  </div>
+  <div id="container" class="panel"></div>
+</div>
+
+<script>
+const COLORS = ["#FF0000","#FF7F00","#E6E680","#00AA00","#0000FF","#4B0082","#8F00FF"];
+const CHROMA = ["C","C#/Db","D","D#/Eb","E","F","F#/Gb","G","G#/Ab","A","A#/Bb","B"];
+
+const MODE_DEFS = {
+  ionian:     {steps:[0,2,4,5,7,9,11], degrees:["1","2","3","4","5","6","7"]},
+  dorian:     {steps:[0,2,3,5,7,9,10], degrees:["1","2","b3","4","5","6","b7"]},
+  phrygian:   {steps:[0,1,3,5,7,8,10], degrees:["1","b2","b3","4","5","b6","b7"]},
+  lydian:     {steps:[0,2,4,6,7,9,11], degrees:["1","2","3","#4","5","6","7"]},
+  mixolydian: {steps:[0,2,4,5,7,9,10], degrees:["1","2","3","4","5","6","b7"]},
+  aeolian:    {steps:[0,2,3,5,7,8,10], degrees:["1","2","b3","4","5","b6","b7"]},
+  locrian:    {steps:[0,1,3,5,6,8,10], degrees:["1","b2","b3","4","b5","b6","b7"]},
+
+  melodicMinor: {steps:[0,2,3,5,7,9,11], degrees:["1","2","b3","4","5","6","7"]},
+  harmonicMinor:{steps:[0,2,3,5,7,8,11], degrees:["1","2","b3","4","5","b6","7"]},
+
+  pmaj: {steps:[0,2,4,7,9], degrees:["1","2","3","5","6"]},
+  pmin: {steps:[0,3,5,7,10], degrees:["1","b3","4","5","b7"]},
+
+  whole: {steps:[0,2,4,6,8,10], degrees:["1","2","3","#4","#5","b7"]},
+  dim:   {steps:[0,2,3,5,6,8,9,11], degrees:["1","2","b3","4","b5","#5","6","7"]}
+};
+
+// Category listings (tabs)
+const CATEGORIES = {
+  modesMajor: [
+    {name:"Ionian",     key:"ionian"},
+    {name:"Dorian",     key:"dorian"},
+    {name:"Phrygian",   key:"phrygian"},
+    {name:"Lydian",     key:"lydian"},
+    {name:"Mixolydian", key:"mixolydian"},
+    {name:"Aeolian",    key:"aeolian"},
+    {name:"Locrian",    key:"locrian"}
+  ],
+  // NEW dynamic category that shows the seven relative modes for the chosen major key
+  relativeModes: "__DYNAMIC__",
+  major: [
+    {name:"Ionian",       key:"ionian"},
+    {name:"Lydian",       key:"lydian"},
+    {name:"Mixolydian",   key:"mixolydian"},
+    {name:"Melodic Minor",key:"melodicMinor"},
+    {name:"Dorian",       key:"dorian"},
+    {name:"Phrygian",     key:"phrygian"},
+    {name:"Aeolian",      key:"aeolian"}
+  ],
+  harmonic: [
+    {name:"Harmonic Minor", key:"harmonicMinor"}
+  ],
+  pentatonic: [
+    {name:"Pentatonic Major", key:"pmaj"},
+    {name:"Pentatonic Minor", key:"pmin"}
+  ],
+  other: [
+    {name:"Whole Tone",   key:"whole"},
+    {name:"Diminished",   key:"dim"},
+    {name:"Locrian",      key:"locrian"}
+  ]
+};
+
+const REL_MODE_KEYS = ["ionian","dorian","phrygian","lydian","mixolydian","aeolian","locrian"];
+const REL_MODE_NAMES = ["Ionian","Dorian","Phrygian","Lydian","Mixolydian","Aeolian","Locrian"];
+const MAJOR_DEGREE_OFFSETS = MODE_DEFS.ionian.steps; // [0,2,4,5,7,9,11]
+
+function degreeColor(deg){
+  if(["3","b3"].includes(deg)) return "#E6E680";
+  if(deg==="1") return COLORS[0];
+  if(deg==="2"||deg==="9") return COLORS[1];
+  if(deg==="4"||deg==="#4"||deg==="11") return COLORS[3];
+  if(deg==="5"||deg==="#5"||deg==="b5") return COLORS[4];
+  if(deg==="6"||deg==="13"||deg==="b6") return COLORS[5];
+  if(deg==="7"||deg==="b7") return COLORS[6];
+  if(deg==="b2"||deg==="b9"||deg==="#9") return "#AA4400";
+  return "#E6E680";
+}
+
+function degreeTextColor(deg){
+  if(["3","b3","b9","#9","11","13"].includes(deg)) return "#000";
+  return "#fff";
+}
+
+const catSel = document.getElementById('category');
+const rootSel = document.getElementById('root');
+const volEl  = document.getElementById('volume');
+const container = document.getElementById('container');
+
+CHROMA.forEach((n,i)=>{ const o=document.createElement('option'); o.value=i; o.textContent=n; rootSel.appendChild(o); });
+rootSel.value=0;
+
+function rotatedChroma13(rootPc){
+  const arr=[]; for(let i=0;i<=12;i++){ arr.push(CHROMA[(rootPc + (i%12))%12]); } return arr;
+}
+
+function buildRelativeModesItems(rootPc){
+  // For a chosen major key rootPc, compute the seven degree tonics and pair with mode names.
+  // Titles should be e.g. C Ionian, D Dorian, E Phrygian, ...
+  const items = [];
+  for(let i=0;i<7;i++){
+    const tonicPc = (rootPc + MAJOR_DEGREE_OFFSETS[i]) % 12;
+    const modeKey = REL_MODE_KEYS[i];
+    const modeName = REL_MODE_NAMES[i];
+    items.push({
+      name: `${CHROMA[tonicPc]} ${modeName}`,
+      key: modeKey,
+      tonicPc
+    });
+  }
+  return items;
+}
+
+function render(){
+  const rootPc=parseInt(rootSel.value,10);
+  const catKey = catSel.value;
+
+  // Resolve items (handle dynamic Relative Modes)
+  let items;
+  if(catKey === 'relativeModes'){
+    items = buildRelativeModesItems(rootPc);
+  } else {
+    items = CATEGORIES[catKey];
+  }
+
+  container.innerHTML='';
+
+  items.forEach(({name, key, tonicPc})=>{
+    const def = MODE_DEFS[key];
+    const steps = def.steps;
+    const degrees = def.degrees;
+
+    // Use the card's own tonic if provided (Relative Modes), else the global root
+    const localRootPc = (typeof tonicPc === 'number') ? tonicPc : rootPc;
+    const noteLabels=rotatedChroma13(localRootPc);
+
+    const card=document.createElement('div'); card.className='mode';
+
+    const title=document.createElement('div'); title.className='mode-title';
+    const titleText=document.createElement('span'); titleText.textContent=name;
+    const btn=document.createElement('button'); btn.className='sound-btn'; btn.innerHTML='&#128266;';
+    btn.onclick=()=>playScale(steps, localRootPc);
+    title.appendChild(titleText); title.appendChild(btn);
+    card.appendChild(title);
+
+    const boxes=document.createElement('div'); boxes.className='boxes';
+    for(let s=0;s<=12;s++){
+      const box=document.createElement('div'); box.className='box emptyBox';
+      if(s===12){
+        box.textContent="8";
+        box.style.background = degreeColor("1");
+        box.style.color = degreeTextColor("1");
+        box.classList.remove('emptyBox');
+      } else {
+        let idx=-1;
+        for(let i=0;i<steps.length;i++){ if(steps[i]%12===s){ idx=i; break; } }
+        if(idx!==-1){
+          const deg=degrees[idx];
+          box.textContent=deg;
+          box.style.background=degreeColor(deg);
+          box.style.color=degreeTextColor(deg);
+          box.classList.remove('emptyBox');
+        } else {
+          box.textContent="";
+        }
+      }
+      boxes.appendChild(box);
+    }
+    card.appendChild(boxes);
+
+    const noteRow=document.createElement('div'); noteRow.className='noteRow';
+    for(let i=0;i<=12;i++){
+      const c=document.createElement('div'); c.className='noteCell'; c.textContent=noteLabels[i]; noteRow.appendChild(c);
+    }
+    card.appendChild(noteRow);
+
+    container.appendChild(card);
+  });
+}
+
+rootSel.addEventListener('change', render);
+catSel.addEventListener('change', render);
+render();
+
+/* ---------- Audio: sample (with fallback) ---------- */
+let audioCtx=null, masterGain=null, sampleBuffer=null;
+const SAMPLE_URL="https://upload.wikimedia.org/wikipedia/commons/3/3f/Violin_Note_G4.wav";
+const PC_TO_MIDI_4=[60,61,62,63,64,65,66,67,68,69,70,71]; // C4..B4
+
+async function ensureAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = parseInt(volEl.value,10) / 100; // default 0.25
+    masterGain.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === "suspended") { try { await audioCtx.resume(); } catch(_){} }
+
+  if (sampleBuffer === null) {
+    try {
+      const resp = await fetch(SAMPLE_URL, {mode:"cors"});
+      const buf = await resp.arrayBuffer();
+      sampleBuffer = await audioCtx.decodeAudioData(buf);
+    } catch (e) {
+      sampleBuffer = undefined; // mark as unavailable; use synth
+    }
+  }
+  return { hasSample: !!sampleBuffer };
+}
+
+volEl.addEventListener('input', ()=>{
+  if (masterGain) masterGain.gain.value = parseInt(volEl.value,10) / 100;
+});
+
+function midiFor(rootPc, step){ return PC_TO_MIDI_4[rootPc] + step; }
+
+function scheduleSampleNote(t, dur, midi){
+  const src = audioCtx.createBufferSource();
+  src.buffer = sampleBuffer;
+  src.playbackRate.value = Math.pow(2, (midi - 67)/12); // G4 sample (MIDI 67)
+  const env = audioCtx.createGain();
+  env.gain.value = 0.0001;
+  src.connect(env).connect(masterGain);
+  const a=0.015, r=0.10;
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(Math.max(0.0001, masterGain.gain.value), t+a);
+  env.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), t+Math.max(0, dur-r));
+  env.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  src.start(t); src.stop(t+dur);
+}
+
+function scheduleSynthNote(t, dur, midi){
+  const osc=audioCtx.createOscillator();
+  const filt=audioCtx.createBiquadFilter();
+  const env=audioCtx.createGain();
+  osc.type="sawtooth";
+  osc.frequency.value = 440 * Math.pow(2, (midi-69)/12);
+  filt.type="lowpass"; filt.frequency.value=2200; filt.Q.value=0.8;
+  env.gain.value=0.0001;
+  osc.connect(filt).connect(env).connect(masterGain);
+  const a=0.01, r=0.08;
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(Math.max(0.0001, masterGain.gain.value*0.85), t+a);
+  env.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value*0.85), t+Math.max(0, dur-r));
+  env.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  osc.start(t); osc.stop(t+dur);
+}
+
+async function playScale(steps, rootPc){
+  const { hasSample } = await ensureAudio();
+  const seq = [...steps, 12]; // add octave
+  const now = audioCtx.currentTime;
+  const noteDur = 0.35, gap = 0.05;
+
+  seq.forEach((step, i) => {
+    const midi = midiFor(rootPc, step);
+    const t = now + i * (noteDur + gap);
+    if (hasSample) scheduleSampleNote(t, noteDur, midi);
+    else scheduleSynthNote(t, noteDur, midi);
+  });
+}
+</script>
+</body>
+</html>
+
